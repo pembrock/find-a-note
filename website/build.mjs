@@ -1,4 +1,5 @@
 import { cp, mkdir, readFile, writeFile } from 'node:fs/promises';
+import { fetchLatestRelease } from './release.mjs';
 
 const root = new URL('./', import.meta.url);
 const output = new URL('dist/', root);
@@ -7,10 +8,12 @@ const releases = repository + '/releases';
 const latest = releases + '/latest';
 
 const read = (path) => readFile(new URL(path, root), 'utf8');
-const [template, russian, releaseData] = await Promise.all([
-  read('site/page.html'), read('content/ru.json'), read('content/release.json'),
+const [template, russian, release] = await Promise.all([
+  read('site/page.html'), read('content/ru.json'),
+  process.argv.includes('--latest-release')
+    ? fetchLatestRelease(process.env.GITHUB_TOKEN)
+    : read('content/release.json').then(JSON.parse),
 ]);
-const release = JSON.parse(releaseData);
 const verifiedTag = /^v\d+\.\d+\.\d+$/.test(release.tag);
 const releasePage = verifiedTag ? releases + '/tag/' + release.tag : latest;
 

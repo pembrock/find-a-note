@@ -1,0 +1,15 @@
+name: Find a Note release published
+
+on:
+  release:
+    types: [published]
+
+permissions: {}
+
+jobs:
+  stable-release:
+    if: ${{ !github.event.release.prerelease && !github.event.release.draft }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - run: echo 'Stable release published; Pages reads the latest stable release independently.'
