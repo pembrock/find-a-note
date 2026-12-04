@@ -5,6 +5,7 @@ async function setup(
   page: Page,
   options: {
     custom?: boolean;
+    exact?: boolean;
     octaves?: number[];
     full?: boolean;
     duplicate?: boolean;
@@ -117,6 +118,7 @@ async function setup(
         "sonari.settings.v2",
         JSON.stringify({
           version: 2,
+          exact: options.exact ?? true,
           octaves: options.octaves ?? [4],
           rangeMode: options.full ? "full" : "octaves",
         }),
@@ -359,6 +361,89 @@ test("calibrated ranges intersect disjoint octaves and virtual input restores fu
   await page.keyboard.press("Escape");
   await page.evaluate(() => (window as any).__calibration.switch("a"));
   await expect(octaves.getByRole("button")).toHaveCount(3);
+});
+
+test("any-octave MIDI answers survive hardware octave shifts with the same calibration", async ({ page }) => {
+  await setup(page, { custom: true, exact: false, profile: [60, 84] });
+  await expect(page.locator(".midi-connected")).toBeVisible();
+  const staff = page.locator(".staff svg");
+  const progress = page.getByRole("progressbar");
+  const readCalibration = () =>
+    page.evaluate(() => localStorage.getItem("sonari.midi.calibration.v1"));
+  const calibration = await readCalibration();
+  await expect(staff).toHaveAttribute("data-midi", "60");
+  await page.clock.install();
+
+  await send(page, 38); // D2, the wrong pitch class two octaves below C4.
+  await expect(page.locator(".errors")).toHaveText("Ошибки: 1");
+  await send(page, 38, 0, "noteoff");
+
+  for (const [index, note] of [36, 48, 72, 0, 120].entries()) {
+    await expect(staff).toHaveAttribute("data-midi", "60");
+    await send(page, note, 0);
+    await send(page, note, 100, "noteoff");
+    await expect(progress).toHaveAttribute("aria-valuenow", String(index * 2));
+    await send(page, note);
+    await send(page, note);
+    await expect(progress).toHaveAttribute("aria-valuenow", String(index * 2 + 1));
+    await send(page, note, 0);
+    await page.clock.runFor(651);
+    await expect(staff).toHaveAttribute("data-midi", "62");
+    await send(page, 62);
+    await expect(progress).toHaveAttribute("aria-valuenow", String(index * 2 + 2));
+    await send(page, 62, 0, "noteoff");
+    await page.clock.runFor(651);
+  }
+  await expect(page.locator(".errors")).toHaveText("Ошибки: 1");
+  await expect(wizard(page)).toHaveCount(0);
+  expect(await readCalibration()).toBe(calibration);
+});
+
+test("accuracy changes the exercise range without changing the saved MIDI profile", async ({ page }) => {
+  await setup(page, { custom: true, profile: [60, 84] });
+  const device = page.getByRole("button", { name: "Устройство ввода", exact: true });
+  await expect(device).toContainText("Подключено (MIDI)");
+  const readCalibration = () =>
+    page.evaluate(() => localStorage.getItem("sonari.midi.calibration.v1"));
+  const calibration = await readCalibration();
+  const staff = page.locator(".staff svg");
+  await expect(staff).toHaveAttribute("data-midi", "62");
+  await send(page, 38);
+  await send(page, 38, 0, "noteoff");
+  await expect(page.locator(".errors")).toHaveText("Ошибки: 0");
+  await send(page, 74);
+  await send(page, 74, 0, "noteoff");
+  await expect(page.locator(".errors")).toHaveText("Ошибки: 1");
+
+  await page.getByRole("button", { name: "Настройки", exact: true }).first().click();
+  const accuracy = page.getByRole("combobox", { name: "Точность ответа" });
+  const setAccuracy = async (label: string) => {
+    await accuracy.click();
+    await page.getByRole("option", { name: label, exact: true }).click();
+  };
+  await setAccuracy("Любая октава");
+  const octaves = page.getByRole("group", { name: "Октавы заданий" });
+  await expect(octaves.getByRole("button")).toHaveCount(9);
+  await octaves.getByRole("button", { name: "C2–B2" }).click();
+  await expect(staff).toHaveAttribute("data-midi", "36");
+  await page.evaluate(() => { Math.random = () => 0.999; });
+  await octaves.getByRole("button", { name: "C6–B6" }).click();
+  await expect(staff).toHaveAttribute("data-midi", "95");
+  await octaves.getByRole("button", { name: "C4–B4" }).click();
+  await expect(octaves.getByRole("button", { pressed: true })).toHaveCount(2);
+  await page.evaluate(() => { Math.random = () => 0; });
+  await page.getByRole("button", { name: "Вся клавиатура", exact: true }).click();
+  await expect(page.locator(".range-summary")).toContainText("A0–C8");
+  await expect(staff).toHaveAttribute("data-midi", "21");
+  await setAccuracy("Точная клавиша");
+  await expect(page.locator(".range-summary")).toContainText("C4–C6");
+  await expect(staff).toHaveAttribute("data-midi", "60");
+  await setAccuracy("Любая октава");
+  await expect(staff).toHaveAttribute("data-midi", "21");
+  await page.getByRole("button", { name: "Выбранные октавы", exact: true }).click();
+  await expect(octaves.getByRole("button", { pressed: true })).toHaveCount(2);
+  await expect(staff).toHaveAttribute("data-midi", "36");
+  expect(await readCalibration()).toBe(calibration);
 });
 
 test("incompatible first notes and empty custom ranges block tasks until an explicit choice", async ({
