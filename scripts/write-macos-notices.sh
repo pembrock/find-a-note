@@ -1,5 +1,7 @@
 #!/bin/bash
 set -euo pipefail
+# npm packages can ship notices under lowercase names.
+shopt -s nocaseglob
 
 # Run from the repository root after npm ci, with the production Go build environment.
 root=$PWD
