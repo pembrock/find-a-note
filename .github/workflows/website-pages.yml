@@ -7,6 +7,9 @@ on:
       - 'website/**'
       - '.github/workflows/website-pages.yml'
   workflow_dispatch:
+  workflow_run:
+    workflows: ['Find a Note release published']
+    types: [completed]
 
 permissions: {}
 
@@ -16,7 +19,12 @@ concurrency:
 
 jobs:
   build:
-    if: github.ref == 'refs/heads/main'
+    if: >-
+      github.ref == 'refs/heads/main' &&
+      (github.event_name != 'workflow_run' ||
+       (github.event.workflow_run.conclusion == 'success' &&
+        github.event.workflow_run.event == 'release' &&
+        github.event.workflow_run.head_repository.full_name == github.repository))
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
@@ -29,9 +37,14 @@ jobs:
         with:
           node-version: '24'
           package-manager-cache: false
+      - name: Test release data validation
+        working-directory: website
+        run: node --test release.test.mjs
       - name: Build static website
         working-directory: website
-        run: node build.mjs
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: node build.mjs --latest-release
       - name: Upload website
         uses: actions/upload-pages-artifact@7b1f4a764d45c48632c6b24a0339c27f5614fb0b # v4
         with:
