@@ -22,10 +22,17 @@ test.afterEach(async ({ page }, testInfo) => {
   });
 });
 
-async function prepare(page: Page) {
-  await page.addInitScript(() => {
+async function prepare(page: Page, anyOctave = false) {
+  await page.addInitScript((anyOctave) => {
     Math.random = () => 0;
+    if (anyOctave) {
+      localStorage.setItem("sonari.training.v1", JSON.stringify({ mode: "custom" }));
+      localStorage.setItem("sonari.settings.v2", JSON.stringify({
+        version: 2, octaves: [4], exact: false,
+      }));
+    }
     const log: any[] = [];
+    const scheduledValues = new WeakMap<AudioParam, number>();
     (window as any).__audioLog = log;
     (window as any).__audioContexts = [];
     const setGain = AudioParam.prototype.setValueAtTime;
@@ -34,6 +41,7 @@ async function prepare(page: Page) {
       time: number,
     ) {
       log.push({ type: "param", value });
+      scheduledValues.set(this, value);
       return setGain.call(this, value, time);
     };
     const start = AudioBufferSourceNode.prototype.start;
@@ -45,7 +53,7 @@ async function prepare(page: Page) {
           (window as any).__audioContexts.push(this.context);
         log.push({
           type: "start",
-          rate: this.playbackRate.value,
+          rate: scheduledValues.get(this.playbackRate) ?? this.playbackRate.value,
           duration: this.buffer.duration,
           time: this.context.currentTime,
         });
@@ -144,7 +152,7 @@ async function prepare(page: Page) {
         offered: ["controller", "piano"],
       }),
     );
-  });
+  }, anyOctave);
   // Only the local app is reachable, including during initial sample loading.
   await page.route("**/*", (route) => {
     const url = new URL(route.request().url());
@@ -176,6 +184,87 @@ async function count(page: Page, type: string) {
     type,
   );
 }
+
+for (const [pressed, pitch, expected, correct, anyOctave] of [
+  [36, "target", "C4", true, true],
+  [72, "target", "C4", true, true],
+  [38, "target", "Ds2", false, true],
+  [36, "pressed", "C2", true, true],
+  [36, "target", "C2", false, false],
+] as const) {
+  test(`MIDI ${pressed} plays sample ${expected} in ${pitch} mode (${anyOctave ? "any octave" : "exact"})`, async ({ page }) => {
+    await prepare(page, anyOctave);
+    await page.evaluate(() => (window as any).__connect("0"));
+    await expect(page.locator(".staff svg")).toHaveAttribute("data-midi", "60");
+    const select = page.getByRole("combobox", { name: "Высота воспроизводимой ноты" });
+    await expect(select).toHaveValue("pressed");
+    await select.selectOption(pitch);
+    const starts = await count(page, "start");
+    const stops = await count(page, "stop");
+    await page.evaluate((note) => {
+      const midi = (window as any).__audioMidi;
+      midi("noteon", note);
+      if (note === 36) midi("noteon", note);
+    }, pressed);
+    expect(await count(page, "start")).toBe(starts + 1);
+    if (correct) await expect(page.getByText("Верно!", { exact: true })).toBeVisible();
+    else await expect(page.getByText("Попробуй ещё раз", { exact: true })).toBeVisible();
+    const { attack, sampleDuration } = await page.evaluate(async (name) => {
+      const context: AudioContext = (window as any).__audioContexts[0];
+      const sample = await fetch(`/audio/salamander/${name}.mp3`);
+      return {
+        attack: (window as any).__audioLog.filter((entry: any) => entry.type === "start").at(-1),
+        sampleDuration: (await context.decodeAudioData(await sample.arrayBuffer())).duration,
+      };
+    }, expected);
+    expect(attack.duration).toBeCloseTo(sampleDuration, 2);
+    expect(attack.rate).toBeCloseTo(pressed === 38 ? 2 ** (-1 / 12) : 1, 4);
+    // Velocity-zero note-on uses the original input key, even after the target changes.
+    if (correct) await expect(page.locator(".staff svg")).not.toHaveAttribute("data-midi", "60");
+    await page.evaluate((note) => (window as any).__audioMidi("noteon", note, 0), pressed);
+    await expect.poll(() => count(page, "stop")).toBe(stops + 1);
+  });
+}
+
+test("target pitch can share a held pitch across MIDI channels and is cleared by mute", async ({ page }) => {
+  await prepare(page, true);
+  await page.evaluate(() => (window as any).__connect("0"));
+  const pitch = page.getByRole("combobox", { name: "Высота воспроизводимой ноты" });
+  await pitch.selectOption("target");
+  const stops = await count(page, "stop");
+  await page.evaluate(() => {
+    const midi = (window as any).__audioMidi;
+    midi("noteon", 36);
+    midi("noteon", 60, 100, 2);
+    midi("noteoff", 36, 0);
+  });
+  expect(await count(page, "stop")).toBe(stops);
+  await page.getByRole("switch", { name: "Воспроизводить звук" }).click();
+  await expect.poll(() => count(page, "stop")).toBe(stops + 2);
+  await expect(pitch).toBeDisabled();
+  await page.reload();
+  await page.getByRole("button", { name: "Настройки", exact: true }).first().click();
+  await expect(pitch).toHaveValue("target");
+});
+
+test("virtual pointer plays the target pitch and releases it", async ({ page }) => {
+  await prepare(page, true);
+  await page.getByRole("combobox", { name: "Высота воспроизводимой ноты" }).selectOption("target");
+  const key = page.locator('button[data-midi="72"]');
+  const stops = await count(page, "stop");
+  await key.dispatchEvent("pointerdown", { button: 0, pointerId: 7 });
+  await expect(page.getByText("Верно!", { exact: true })).toBeVisible();
+  const durations = await page.evaluate(async () => {
+    const context: AudioContext = (window as any).__audioContexts[0];
+    const sample = await fetch("/audio/salamander/C4.mp3");
+    const buffer = await context.decodeAudioData(await sample.arrayBuffer());
+    const attack = (window as any).__audioLog.filter((entry: any) => entry.type === "start").at(-1);
+    return [attack.duration, buffer.duration];
+  });
+  expect(durations[0]).toBe(durations[1]);
+  await key.dispatchEvent("pointerup", { pointerId: 7 });
+  await expect.poll(() => count(page, "stop")).toBe(stops + 1);
+});
 
 test("local decoded piano: pointer hold/release, cancellation, volume and persisted mute", async ({
   page,

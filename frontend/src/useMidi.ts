@@ -1,7 +1,6 @@
 import { type MessageKey } from "./i18n";
 import { useEffect, useRef, useState } from "react";
 import { EventsOn } from "../wailsjs/runtime/runtime";
-import type { NoteOn } from "./model";
 
 export type MIDIDevice = { id: string; name: string; identity: string };
 export type MIDIState = {
@@ -41,8 +40,7 @@ const initial: MIDIState = {
 const preferenceKey = "sonari.midi.input.v1";
 
 export function useMidi(
-  onNote: (event: NoteOn) => void,
-  onAudio: (event: MIDIEvent) => void,
+  onEvent: (event: MIDIEvent) => void,
   stopAudio: () => void,
 ) {
   const [state, setState] = useState(initial);
@@ -54,10 +52,8 @@ export function useMidi(
   );
   const [warning, setWarning] = useState<MessageKey | "">("");
   const current = useRef(initial);
-  const callback = useRef(onNote);
-  callback.current = onNote;
-  const audioCallback = useRef(onAudio);
-  audioCallback.current = onAudio;
+  const callback = useRef(onEvent);
+  callback.current = onEvent;
   const stop = useRef(stopAudio);
   stop.current = stopAudio;
   const alive = useRef(false);
@@ -154,7 +150,6 @@ export function useMidi(
         event.channel > 16
       )
         return;
-      audioCallback.current(event);
       const down = event.type === "noteon" && event.velocity > 0;
       const channel = 1 << (event.channel - 1);
       setHeldNotes((notes) => {
@@ -166,14 +161,8 @@ export function useMidi(
         else next.delete(event.note);
         return next;
       });
-      if (!down) return;
-      setLast(event);
-      callback.current({
-        note: event.note,
-        velocity: event.velocity,
-        source: "midi",
-        session: event.session,
-      });
+      if (down) setLast(event);
+      callback.current(event);
     });
     backend
       .GetMIDIState()

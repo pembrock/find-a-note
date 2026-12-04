@@ -230,15 +230,22 @@ function App() {
   const done = s.count > 0 && correct >= s.count && feedback !== "correct";
   const showLetter = s.letter || feedback === "correct";
   const showRussian = s.russian || feedback === "correct";
-  const midi = useMidi(routeMidi, routeAudio, () => audio.allNotesOff("midi"));
+  const midi = useMidi(routeMidi, () => audio.allNotesOff("midi"));
   const calibration = useCalibration(midi.state);
   const sound = useAudio(midi.state, !!calibration.wizard);
-  function routeAudio(event: MIDIEvent) {
+  function routeMidi(event: MIDIEvent) {
     const key = `${event.channel}-${event.note}`;
-    if (event.type === "noteoff" || event.velocity === 0)
+    if (event.type === "noteoff" || event.velocity === 0) {
       audio.noteOff("midi", key);
-    else if (!calibration.wizard)
-      audio.noteOn("midi", key, event.note, event.velocity);
+      return;
+    }
+    const input: NoteOn = { ...event, source: "midi" };
+    if (!calibration.route(input)) playAnswer(input, key);
+  }
+  function playAnswer(event: NoteOn, key: string) {
+    if (calibration.wizard) return;
+    const pitch = gradeAnswer(event);
+    audio.noteOn(event.source, key, pitch, event.velocity);
   }
   function virtualDown(
     event: React.PointerEvent<HTMLButtonElement>,
@@ -247,8 +254,7 @@ function App() {
     if (event.button !== 0 || calibration.wizard) return;
     event.preventDefault();
     void audio.activate();
-    audio.noteOn("virtual", String(event.pointerId), note, 100);
-    noteOn({ note, velocity: 100, source: "virtual" });
+    playAnswer({ note, velocity: 100, source: "virtual" }, String(event.pointerId));
   }
   function virtualUp(event: React.PointerEvent<HTMLButtonElement>) {
     audio.noteOff("virtual", String(event.pointerId));
@@ -265,8 +271,7 @@ function App() {
       return;
     event.preventDefault();
     void audio.activate();
-    audio.noteOn("virtual", `key-${note}`, note, 100);
-    noteOn({ note, velocity: 100, source: "virtual" });
+    playAnswer({ note, velocity: 100, source: "virtual" }, `key-${note}`);
   }
   const instrument = calibration.profile
     ? profileRange(calibration.profile)
@@ -293,9 +298,6 @@ function App() {
       task.remaining = Math.max(0, task.due - performance.now());
     } else scheduleFeedback(task.run, task.remaining);
   }, [!!calibration.wizard]);
-  function routeMidi(event: NoteOn) {
-    if (!calibration.route(event)) noteOn(event);
-  }
   function scheduleFeedback(run: () => void, delay: number) {
     clearTimeout(timer.current);
     feedbackTask.current = {
@@ -383,8 +385,8 @@ function App() {
     )
       restart(exerciseSettings(value, training));
   }
-  function noteOn(event: NoteOn) {
-    if (calibration.wizard || rangeChanged || !compatible) return;
+  function gradeAnswer(event: NoteOn) {
+    if (calibration.wizard || rangeChanged || !compatible) return event.note;
     const inputRange = s.exact
       ? instrument
       : event.source === "midi"
@@ -396,13 +398,13 @@ function App() {
       event.note < inputRange.minimum ||
       event.note > inputRange.maximum
     )
-      return;
+      return event.note;
     if (event.source === "virtual") {
       setVirtualPressed(event.note);
       clearTimeout(release.current);
       release.current = setTimeout(() => setVirtualPressed(null), 160);
     }
-    if (locked.current || done) return;
+    if (locked.current || done) return event.note;
     const correctAnswer = matches(event.note, note, s.exact, inputRange);
     setKeyFeedback({ note: event.note, correct: correctAnswer });
     if (correctAnswer) {
@@ -436,6 +438,9 @@ function App() {
         setKeyFeedback(null);
       }, 700);
     }
+    return correctAnswer && !s.exact && sound.pitch === "target"
+      ? note
+      : event.note;
   }
   const d = describe(note, s.spelling);
   const ledgerCount = ledgerLines(
@@ -954,10 +959,10 @@ function App() {
                     onPointerCancel={virtualUp}
                     onKeyDown={(e) => keyboardDown(e, m)}
                     onKeyUp={() => audio.noteOff("virtual", `key-${m}`)}
-                    onBlur={() => audio.allNotesOff("virtual")}
+                    onBlur={() => audio.noteOff("virtual", `key-${m}`)}
                     onClick={(e) => {
                       if (e.detail === 0)
-                        noteOn({ note: m, velocity: 100, source: "virtual" });
+                        gradeAnswer({ note: m, velocity: 100, source: "virtual" });
                     }}
                     style={{
                       left: `${(i / white.length) * 100}%`,
@@ -981,10 +986,10 @@ function App() {
                       onPointerCancel={virtualUp}
                       onKeyDown={(e) => keyboardDown(e, m + 1)}
                       onKeyUp={() => audio.noteOff("virtual", `key-${m + 1}`)}
-                      onBlur={() => audio.allNotesOff("virtual")}
+                      onBlur={() => audio.noteOff("virtual", `key-${m + 1}`)}
                       onClick={(e) => {
                         if (e.detail === 0)
-                          noteOn({
+                          gradeAnswer({
                             note: m + 1,
                             velocity: 100,
                             source: "virtual",

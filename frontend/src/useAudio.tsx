@@ -8,7 +8,12 @@ import {
 import { audio } from "./audio";
 import type { MIDIState } from "./useMidi";
 
-type Preferences = { volume: number; sources: Record<string, boolean> };
+type Pitch = "pressed" | "target";
+type Preferences = {
+  volume: number;
+  sources: Record<string, boolean>;
+  pitch: Pitch;
+};
 const storageKey = "sonari.audio.v1";
 export function audioSource(state: MIDIState) {
   if (state.status !== "connected" || !state.selected) return "virtual";
@@ -36,11 +41,12 @@ function load(): Preferences {
             ([, v]) => typeof v === "boolean",
           ),
         ) as Record<string, boolean>,
+        pitch: value.pitch === "target" ? "target" : "pressed",
       };
   } catch {
     /* Defaults remain usable if storage is unavailable. */
   }
-  return { volume: 70, sources: {} };
+  return { volume: 70, sources: {}, pitch: "pressed" };
 }
 export function useAudio(state: MIDIState, calibrating: boolean) {
   const [preferences, setPreferences] = useState(load);
@@ -50,7 +56,7 @@ export function useAudio(state: MIDIState, calibrating: boolean) {
   const enabled = preferences.sources[source] ?? true;
   useLayoutEffect(() => {
     audio.allNotesOff();
-    audio.setEnabled("virtual", preferences.sources.virtual ?? true);
+    audio.setEnabled("virtual", enabled && (preferences.sources.virtual ?? true));
     audio.setEnabled(
       "midi",
       enabled && state.status === "connected" && !calibrating,
@@ -105,6 +111,8 @@ export function useAudio(state: MIDIState, calibrating: boolean) {
     enabled,
     saveError,
     volume: preferences.volume,
+    pitch: preferences.pitch,
+    pitchChange: (pitch: Pitch) => setPreferences((p) => ({ ...p, pitch })),
     toggle: () => {
       const next = !enabled;
       audio.setEnabled(
@@ -170,6 +178,23 @@ export function AudioSettings({
           onChange={(e) => sound.volumeChange(Number(e.target.value))}
         />
       </label>
+      <label className="audio-volume">
+        {t("audio-pitch")}
+        <select
+          value={sound.pitch}
+          disabled={!sound.enabled}
+          aria-describedby="audio-pitch-description"
+          onChange={(e) =>
+            sound.pitchChange(e.target.value === "target" ? "target" : "pressed")
+          }
+        >
+          <option value="pressed">{t("audio-pitch-pressed")}</option>
+          <option value="target">{t("audio-pitch-target")}</option>
+        </select>
+      </label>
+      <p className="settings-note" id="audio-pitch-description">
+        {t("audio-pitch-description")}
+      </p>
       {sound.status === "locked" && (
         <button className="primary" onClick={() => void audio.activate()}>
           {t("enable-sound")}
