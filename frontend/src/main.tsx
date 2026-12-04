@@ -162,6 +162,13 @@ function Staff({ note, settings }: { note: number; settings: Settings }) {
     />
   );
 }
+const midiNoteRange = { minimum: 0, maximum: 127 };
+
+function exerciseSettings(custom: Settings, training: Training) {
+  const settings = trainingSettings(custom, training);
+  return settings.exact ? settings : normalize(settings);
+}
+
 function App() {
   const { t, language } = useLanguage();
   const [nativeFrame, setNativeFrame] = useState(false);
@@ -170,12 +177,10 @@ function App() {
       setNativeFrame(platform === "darwin");
     });
   }, []);
-  const [custom, setS] = useState(() =>
-    loadSettings({ minimum: 0, maximum: 127 }),
-  );
+  const [custom, setS] = useState(() => loadSettings(midiNoteRange));
   const [training, setTraining] = useState(loadTraining);
-  const s = trainingSettings(custom, training);
-  const [note, setNote] = useState(() => trainingNote(s, training));
+  const s = exerciseSettings(custom, training);
+  const [note, setNote] = useState(() => trainingNote(normalize(s), training));
   const [open, setOpen] = useState(false);
   const [aboutOpen, setAboutOpen] = useState(false);
   const updates = useUpdates();
@@ -266,18 +271,19 @@ function App() {
   const instrument = calibration.profile
     ? profileRange(calibration.profile)
     : virtualInstrument;
+  const exerciseRange = s.exact ? instrument : virtualInstrument;
   const pianoBounds = {
     minimum: Math.min(virtualInstrument.minimum, instrument.minimum),
     maximum: Math.max(virtualInstrument.maximum, instrument.maximum),
   };
   const instrumentKey = `${instrument.minimum}:${instrument.maximum}`;
   const [readyInstrument, setReadyInstrument] = useState(instrumentKey);
-  const rangeChanged = readyInstrument !== instrumentKey;
-  const compatible = trainingPool(s, training, instrument).length > 0;
+  const rangeChanged = s.exact && readyInstrument !== instrumentKey;
+  const compatible = trainingPool(s, training, exerciseRange).length > 0;
   useEffect(() => {
     if (readyInstrument === instrumentKey) return;
     setReadyInstrument(instrumentKey);
-    restart();
+    if (s.exact) restart();
   }, [instrumentKey]);
   useEffect(() => {
     const task = feedbackTask.current;
@@ -351,8 +357,9 @@ function App() {
     setVirtualPressed(null);
     setKeyFeedback(null);
     clearTimeout(release.current);
-    if (!trainingPool(settings, target, instrument).length) return;
-    const next = trainingNote(settings, target, note, Math.random, instrument);
+    const range = settings.exact ? instrument : virtualInstrument;
+    if (!trainingPool(settings, target, range).length) return;
+    const next = trainingNote(settings, target, note, Math.random, range);
     setNote(next);
     setKeyOct((current) =>
       target.mode === "first" ? 4 : keyboardOctave(next, current, pianoBounds),
@@ -360,29 +367,34 @@ function App() {
   }
   function changeTraining(target: Training) {
     setTraining(target);
-    const settings = trainingSettings(custom, target);
+    const settings = exerciseSettings(custom, target);
     restart(settings, target);
   }
   function update(p: Partial<Settings>) {
     if (p.octaves && !p.octaves.length) return;
     const requested = { ...custom, ...p };
     if (!requested.letter && !requested.russian && !requested.staff) return;
-    const value = normalize(requested, { minimum: 0, maximum: 127 });
+    const value = normalize(requested, midiNoteRange);
     setS(value);
     if (
       ["rangeMode", "octaves", "chromatic", "count", "exact"].some(
         (k) => k in p,
       )
     )
-      restart(trainingSettings(value, training));
+      restart(exerciseSettings(value, training));
   }
   function noteOn(event: NoteOn) {
     if (calibration.wizard || rangeChanged || !compatible) return;
+    const inputRange = s.exact
+      ? instrument
+      : event.source === "midi"
+        ? midiNoteRange
+        : pianoBounds;
     if (
       event.velocity <= 0 ||
       !Number.isInteger(event.note) ||
-      event.note < instrument.minimum ||
-      event.note > instrument.maximum
+      event.note < inputRange.minimum ||
+      event.note > inputRange.maximum
     )
       return;
     if (event.source === "virtual") {
@@ -391,18 +403,22 @@ function App() {
       release.current = setTimeout(() => setVirtualPressed(null), 160);
     }
     if (locked.current || done) return;
-    setKeyFeedback({
-      note: event.note,
-      correct: matches(event.note, note, s.exact, instrument),
-    });
-    if (matches(event.note, note, s.exact, instrument)) {
+    const correctAnswer = matches(event.note, note, s.exact, inputRange);
+    setKeyFeedback({ note: event.note, correct: correctAnswer });
+    if (correctAnswer) {
       locked.current = true;
       setCorrect((v) => v + 1);
       setFeedback("correct");
       clearTimeout(timer.current);
       scheduleFeedback(
         () => {
-          const next = trainingNote(s, training, note, Math.random, instrument);
+          const next = trainingNote(
+            s,
+            training,
+            note,
+            Math.random,
+            exerciseRange,
+          );
           setNote(next);
           setKeyOct((current) => keyboardOctave(next, current, pianoBounds));
           setKeyFeedback(null);
@@ -729,13 +745,13 @@ function App() {
                         role="group"
                         aria-label={t("exercise-octaves")}
                       >
-                        {availableOctaves(instrument).map((o) => {
+                        {availableOctaves(exerciseRange).map((o) => {
                           const minimum = Math.max(
-                            instrument.minimum,
+                            exerciseRange.minimum,
                             12 * (o + 1),
                           );
                           const maximum = Math.min(
-                            instrument.maximum,
+                            exerciseRange.maximum,
                             12 * (o + 2) - 1,
                           );
                           const selected = s.octaves.includes(o);
@@ -764,12 +780,12 @@ function App() {
                       </div>
                     ) : (
                       <p className="range-summary">
-                        {describe(instrument.minimum).letter}–
-                        {describe(instrument.maximum).letter}{" "}
+                        {describe(exerciseRange.minimum).letter}–
+                        {describe(exerciseRange.maximum).letter}{" "}
                         <span>
                           ·{" "}
                           {t("note-count", {
-                            count: instrument.maximum - instrument.minimum + 1,
+                            count: exerciseRange.maximum - exerciseRange.minimum + 1,
                           })}
                         </span>
                       </p>
