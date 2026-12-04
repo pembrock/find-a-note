@@ -13,6 +13,7 @@
     "lucide-react": "^0.468.0",
     "react": "^19.2.0",
     "react-dom": "^19.2.0",
+    "react-markdown": "^10.1.0",
     "tone": "^15.1.22",
     "vexflow": "4.2.5"
   },

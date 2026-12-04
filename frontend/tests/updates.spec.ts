@@ -54,7 +54,7 @@ async function launch(
       };
       Object.assign(window, {
         updateTest: control,
-        ...(manual && { runtime: { BrowserOpenURL: (url: string) => { control.url = url; } } }),
+        runtime: { BrowserOpenURL: (url: string) => { control.url = url; } },
         go: {
           main: {
             UpdateBridge: {
@@ -110,16 +110,70 @@ test("switches signed-note language without closing the update dialog", async ({
   await launch(page, { notes: `English\n\n${englishNotes}\n\nРусский\n\n- Русские заметки` });
   await badgeFor(page).click();
   const dialog = page.getByRole("dialog");
-  await expect(dialog.getByRole("region")).toHaveText("- Русские заметки");
+  await expect(dialog.getByRole("listitem")).toHaveText("Русские заметки");
   await dialog.getByRole("combobox", { name: "Язык приложения" }).selectOption("en");
   await expect(dialog.getByRole("heading", { name: "Update available" })).toBeVisible();
   const notes = dialog.getByRole("region");
-  await expect(notes).toHaveText(englishNotes);
+  await expect(notes.getByRole("listitem")).toContainText("English notes");
+  await expect(notes).toContainText("uninterruptedtext".repeat(64));
   for (const [width, height] of [[760, 560], [900, 600], [1920, 1032]]) {
     await page.setViewportSize({ width, height });
     await expect(dialog.getByRole("button", { name: "Update", exact: true })).toBeInViewport();
     expect(await notes.evaluate((node) => node.scrollWidth === node.clientWidth)).toBe(true);
   }
+});
+
+test("renders localized Markdown and opens only HTTPS links through Wails", async ({ page }) => {
+  const externalRequests: string[] = [];
+  await page.route("https://example.test/**", (route) => {
+    externalRequests.push(route.request().url());
+    return route.abort();
+  });
+  await launch(page, {
+    notes: [
+      "# Find a Note",
+      "",
+      "## English",
+      "",
+      "### Improvements",
+      "",
+      "A **bold** and *italic* paragraph with `C4`.",
+      "",
+      "1. [Release page](https://example.test/release)",
+      "2. [Script](javascript:alert%281%29) [Data](data:text/html,test)",
+      "3. [HTTP](http://example.test) [Relative](/test) [Protocol-relative](//example.test)",
+      "",
+      "![External image](https://example.test/image.png)",
+      "",
+      '<img src="https://example.test/raw.png" onerror="alert(1)">',
+      "",
+      "<script>alert(1)</script>",
+      "",
+      "## Русский",
+      "",
+      "- **Улучшения**",
+    ].join("\n"),
+  });
+  await badgeFor(page).click();
+  const dialog = page.getByRole("dialog");
+  const notes = dialog.getByRole("region");
+  await page.emulateMedia({ colorScheme: "dark" });
+  const darkBackground = await notes.evaluate((node) => getComputedStyle(node).backgroundColor);
+  await page.emulateMedia({ colorScheme: "light" });
+  await expect(notes).not.toHaveCSS("background-color", darkBackground);
+  await expect(notes.locator("li strong")).toHaveText("Улучшения");
+  await dialog.getByRole("combobox", { name: "Язык приложения" }).selectOption("en");
+  await expect(notes.getByRole("heading", { name: "Improvements" })).toBeVisible();
+  await expect(notes.locator("p strong")).toHaveText("bold");
+  await expect(notes.locator("p em")).toHaveText("italic");
+  await expect(notes.locator("p code")).toHaveText("C4");
+  await expect(notes.locator("ol > li")).toHaveCount(3);
+  await expect(notes.locator("img, script")).toHaveCount(0);
+  await expect(notes.getByRole("link")).toHaveCount(1);
+  await notes.getByRole("link", { name: "Release page" }).click();
+  await expect.poll(() => page.evaluate(() => (window as any).updateTest.url))
+    .toBe("https://example.test/release");
+  expect(externalRequests).toEqual([]);
 });
 async function manualCheck(page: Page) {
   await page.getByTitle("Настройки", { exact: true }).click();
@@ -295,15 +349,16 @@ for (const [width, height] of [
         "",
         "Заметки к выпуску можно прокручивать в этом окне. Кнопки действий остаются под текстом.",
         "",
-        ...Array(16).fill("Улучшена отзывчивость интерфейса."),
+        ...Array(16).fill("Улучшена отзывчивость интерфейса.\n"),
         html,
+        "",
         "длиннаястрока".repeat(64),
       ].join("\n"),
     });
     await badgeFor(page).click();
     const dialog = page.getByRole("dialog");
     const notes = dialog.getByRole("region");
-    await expect(notes).toContainText(html);
+    await expect(notes).not.toContainText(html);
     await expect(notes.locator("img")).toHaveCount(0);
     expect(
       await notes.evaluate(
@@ -349,7 +404,7 @@ test("manual macOS update verifies the DMG before opening GitHub and offers no i
   await launch(page, { manual: true, notes: "English\n\n- English notes\n\nРусский\n\n- Русские заметки" });
   await badgeFor(page).click();
   const dialog = page.getByRole("dialog");
-  await expect(dialog.getByRole("region")).toHaveText("- Русские заметки");
+  await expect(dialog.getByRole("listitem")).toHaveText("Русские заметки");
   const verify = dialog.getByRole("button", { name: "Проверить DMG" });
   await expect(dialog.getByRole("button", { name: "Открыть релиз GitHub" })).toHaveCount(0);
   await verify.click();
@@ -358,7 +413,7 @@ test("manual macOS update verifies the DMG before opening GitHub and offers no i
   await expect(dialog.getByText("a".repeat(64))).toBeVisible();
   await expect(dialog.getByText(/Всё равно открыть/)).toBeVisible();
   await dialog.getByRole("combobox", { name: "Язык приложения" }).selectOption("en");
-  await expect(dialog.getByRole("region")).toHaveText("- English notes");
+  await expect(dialog.getByRole("listitem")).toHaveText("English notes");
   await expect(dialog.getByText(/Open Anyway/)).toBeVisible();
   await expect(dialog.getByRole("button", { name: /restart|install/i })).toHaveCount(0);
   await dialog.getByRole("button", { name: "Open GitHub release" }).click();

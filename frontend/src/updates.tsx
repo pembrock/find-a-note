@@ -8,6 +8,7 @@ import {
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { info as product } from "../../wails.json";
 import { BrowserOpenURL } from "../wailsjs/runtime/runtime";
+import { UpdateNotes } from "./UpdateNotes";
 import "./updates.css";
 
 type Status = {
@@ -304,7 +305,7 @@ export function UpdateDialog({
                     role="region"
                     aria-label={t("whats-new")}
                   >
-                    {notes}
+                    <UpdateNotes notes={notes} />
                   </div>
                 </>
               )}

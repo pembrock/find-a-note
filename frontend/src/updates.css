@@ -63,11 +63,42 @@
   max-height: min(220px, 45dvh);
   padding: 9px 11px;
   overflow: auto;
-  white-space: pre-wrap;
   overflow-wrap: anywhere;
   user-select: text;
   background: #171323;
   border-radius: 7px;
+}
+
+.update-notes > * {
+  margin: 0;
+}
+
+.update-notes > * + * {
+  margin-top: 0.6em;
+}
+
+.update-notes :is(h1, h2, h3, h4, h5, h6) {
+  font-size: 1.1em;
+}
+
+.update-notes :is(ul, ol) {
+  padding-inline-start: 1.5em;
+}
+
+.update-notes a {
+  color: inherit;
+  text-decoration: underline;
+}
+
+.update-notes pre {
+  white-space: pre-wrap;
+}
+
+@media (prefers-color-scheme: light) {
+  .update-notes {
+    color: #201b30;
+    background: #f5efff;
+  }
 }
 
 .update-actions {
